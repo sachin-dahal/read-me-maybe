@@ -1,5 +1,8 @@
 import { button, h, icon, MOD } from './dom';
 
+/** Elements whose line breaks are shown as spaces (the browser wraps their text). */
+const PROSE = 'p, li, h1, h2, h3, h4, h5, h6, td, th, summary, dt, dd';
+
 const SKIP = '.rmm-anchor, .rmm-code-header, .rmm-mermaid, .rmm-editor, script, style, svg';
 
 /**
@@ -140,7 +143,7 @@ export class Search {
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         nodes.push(node as Text);
         starts.push(text.length);
-        text += (node as Text).data;
+        text += searchable(node as Text);
       }
       const haystack = this.caseSensitive ? text : text.toLowerCase();
       for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
@@ -198,7 +201,25 @@ export class Search {
     if (rect.top < 90 || rect.bottom > window.innerHeight - 40) {
       window.scrollBy({ top: rect.top - window.innerHeight / 3, behavior: 'smooth' });
     }
+    // Wide tables and long code lines scroll sideways in their own box.
+    const box = range.startContainer.parentElement?.closest<HTMLElement>('.rmm-table-wrap, pre');
+    if (box) {
+      const frame = box.getBoundingClientRect();
+      if (rect.left < frame.left || rect.right > frame.right) {
+        box.scrollLeft += rect.left - frame.left - frame.width / 3;
+      }
+    }
   }
+}
+
+/** Text as it reads on the page: in prose a line break in the source is just a space. Length never changes. */
+function searchable(node: Text): string {
+  const parent = node.parentElement;
+  const prose = parent?.closest(PROSE);
+  if (!prose || parent?.closest('pre') || (node.data.trim() === '' && parent?.matches('li'))) {
+    return node.data;
+  }
+  return node.data.replace(/\n/g, ' ');
 }
 
 function locate(nodes: Text[], starts: number[], offset: number): [Text, number] {
