@@ -32,7 +32,7 @@ export function activate(context: vscode.ExtensionContext): void {
       viewColumn,
       preview: false,
     } satisfies vscode.TextDocumentShowOptions);
-    await closeTabs(viewColumn, (input) =>
+    await closeReplacedTabs(uri, viewColumn, (input) =>
       input instanceof vscode.TabInputCustom && input.viewType === VIEW_TYPE && sameUri(input.uri, uri),
     );
   });
@@ -47,7 +47,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const viewColumn =
       editor && sameUri(editor.document.uri, uri) ? editor.viewColumn : vscode.window.tabGroups.activeTabGroup.viewColumn;
     await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE, { viewColumn, preview: false });
-    await closeTabs(viewColumn, (input) => input instanceof vscode.TabInputText && sameUri(input.uri, uri));
+    await closeReplacedTabs(uri, viewColumn, (input) => input instanceof vscode.TabInputText && sameUri(input.uri, uri));
   });
 
   if (context.extensionMode === vscode.ExtensionMode.Test) {
@@ -82,10 +82,18 @@ function sameUri(a: vscode.Uri, b: vscode.Uri): boolean {
   return a.toString() === b.toString();
 }
 
-async function closeTabs(
+/**
+ * Close the tab we just switched away from. With unsaved changes it stays open:
+ * closing it would ask to save, and answering "Don't Save" would lose them.
+ */
+async function closeReplacedTabs(
+  uri: vscode.Uri,
   viewColumn: vscode.ViewColumn | undefined,
   match: (input: unknown) => boolean,
 ): Promise<void> {
+  if (vscode.workspace.textDocuments.some((doc) => doc.isDirty && sameUri(doc.uri, uri))) {
+    return;
+  }
   const group =
     vscode.window.tabGroups.all.find((g) => g.viewColumn === viewColumn) ?? vscode.window.tabGroups.activeTabGroup;
   const tabs = group.tabs.filter((tab) => match(tab.input));

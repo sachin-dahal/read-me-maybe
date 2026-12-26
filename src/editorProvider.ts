@@ -11,6 +11,7 @@ const TOOLBAR_COLLAPSED_KEY = 'readMeMaybe.toolbarCollapsed';
 export class ReadMeMaybeEditorProvider implements vscode.CustomTextEditorProvider {
   private readonly sessions = new Set<PreviewSession>();
   private activeSession: PreviewSession | undefined;
+  private lastOpened: { document: vscode.TextDocument; panel: vscode.WebviewPanel; at: number } | undefined;
   /** Heading fragments to jump to once a linked document opens (keyed by URI). */
   readonly pendingFragments = new Map<string, string>();
 
@@ -50,6 +51,7 @@ export class ReadMeMaybeEditorProvider implements vscode.CustomTextEditorProvide
     panel.webview.options = { enableScripts: true, localResourceRoots: roots };
     panel.webview.html = getWebviewHtml(panel.webview, this.context.extensionUri);
 
+    void this.replaceRenderedDiff(document, panel);
     const session = new PreviewSession(document, panel, this);
     this.sessions.add(session);
     if (panel.active) {
@@ -71,6 +73,56 @@ export class ReadMeMaybeEditorProvider implements vscode.CustomTextEditorProvide
     });
   }
 
+  /** Send a waiting heading link to a document that was already open; new ones pick it up when they load. */
+  revealPending(uri: vscode.Uri): void {
+    const key = uri.toString();
+    const fragment = this.pendingFragments.get(key);
+    const sessions = [...this.sessions].filter((s) => s.document.uri.toString() === key);
+    if (fragment === undefined || sessions.length === 0 || sessions.some((s) => !s.isReady)) {
+      return;
+    }
+    this.pendingFragments.delete(key);
+    for (const session of sessions.filter((s) => s.panel.visible)) {
+      session.reveal(fragment);
+    }
+  }
+
+  /**
+   * Editors based on older VS Code versions (Antigravity) compare two Markdown files
+   * on disk by rendering both, which hides the differences. Package.json covers diffs
+   * with a scheme of their own; here we notice two previews opening as one tab and
+   * switch it to the text diff.
+   */
+  private async replaceRenderedDiff(document: vscode.TextDocument, panel: vscode.WebviewPanel): Promise<void> {
+    const other = this.lastOpened;
+    const opened = { document, panel, at: Date.now() };
+    this.lastOpened = opened;
+    if (!other || opened.at - other.at > 1000) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const isOpen = (candidate: vscode.WebviewPanel) => [...this.sessions].some((s) => s.panel === candidate);
+    const isDiff = () => {
+      const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+      return (
+        tab !== undefined &&
+        tab.input === undefined &&
+        isOpen(panel) &&
+        isOpen(other.panel) &&
+        panel.visible &&
+        other.panel.visible &&
+        panel.viewColumn === other.panel.viewColumn
+      );
+    };
+    try {
+      if (isDiff() && !document.isDirty && !other.document.isDirty) {
+        await vscode.commands.executeCommand('reopenActiveEditorWith', 'default');
+      }
+    } catch (err) {
+      console.warn('[ReadMeMaybe] could not switch to a text diff', err);
+    }
+  }
+
   /** Introspection for the integration tests (only registered in test mode). */
   async testHook(action: string, payload?: unknown): Promise<unknown> {
     if (action === 'state') {
@@ -78,6 +130,7 @@ export class ReadMeMaybeEditorProvider implements vscode.CustomTextEditorProvide
         uri: s.document.uri.toString(),
         ready: s.isReady,
         active: s === this.activeSession,
+        revealed: s.lastRevealed,
       }));
     }
     if (action === 'message' && this.activeSession) {
@@ -132,6 +185,14 @@ export class PreviewSession implements vscode.Disposable {
 
   post(message: HostMessage): void {
     void this.panel.webview.postMessage(message);
+  }
+
+  /** Heading most recently jumped to by a link from another document. */
+  lastRevealed: string | undefined;
+
+  reveal(fragment: string): void {
+    this.lastRevealed = fragment;
+    this.post({ type: 'reveal', fragment });
   }
 
   get isReady(): boolean {
@@ -194,6 +255,7 @@ export class PreviewSession implements vscode.Disposable {
         await this.provider.setToolbarCollapsed(message.collapsed);
         break;
       case 'openAsText':
+        await this.editQueue;
         await vscode.commands.executeCommand('readMeMaybe.openAsText');
         break;
       case 'openSettings':
@@ -295,6 +357,9 @@ export class PreviewSession implements vscode.Disposable {
       return;
     }
     await vscode.commands.executeCommand('vscode.open', target.uri);
+    if (target.fragment) {
+      this.provider.revealPending(target.uri);
+    }
   }
 }
 

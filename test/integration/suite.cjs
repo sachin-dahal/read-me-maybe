@@ -190,6 +190,42 @@ async function run() {
       }
     });
 
+    await check('comparing two files on disk opens as a text diff', async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.commands.executeCommand('vscode.diff', tracked, sink, 'two files');
+      const input = await waitForDiff();
+      assert.equal(input.original.toString(), tracked.toString());
+      assert.equal(vscode.window.tabGroups.activeTabGroup.tabs.length, 1);
+    });
+
+    await check('switching to plain text and back keeps unsaved edits', async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.commands.executeCommand('vscode.open', tracked);
+      await waitFor(async () => (await state()).some((s) => s.uri === tracked.toString() && s.active && s.ready), 'tracked active');
+      await sendFromWebview({ type: 'edit', start: 2, end: 3, oldText: 'After.', newText: 'Unsaved.' });
+      await sendFromWebview({ type: 'openAsText' });
+      const editor = await waitFor(() => vscode.window.activeTextEditor, 'text editor');
+      assert.match(editor.document.getText(), /Unsaved\./);
+      assert.equal(editor.document.isDirty, true);
+      await vscode.commands.executeCommand('readMeMaybe.openPreview');
+      await waitFor(() => isOurs(activeTabInput(), tracked), 'preview again');
+      const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === tracked.toString());
+      assert.match(doc.getText(), /Unsaved\./);
+      await doc.save();
+    });
+
+    await check('a heading link reaches a document that is already open', async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      for (const uri of [sink, tracked]) {
+        await vscode.commands.executeCommand('vscode.openWith', uri, VIEW_TYPE, { preview: false });
+        await waitFor(async () => (await state()).some((s) => s.uri === uri.toString() && s.active && s.ready), 'both open');
+      }
+      await sendFromWebview({ type: 'openLink', href: 'kitchen-sink.md#tables' });
+      await waitFor(() => isOurs(activeTabInput(), sink), 'target tab');
+      const target = (await state()).find((s) => s.uri === sink.toString());
+      assert.equal(target.revealed, 'tables');
+    });
+
     await check('settings changes are accepted and validated', async () => {
       const cfg = vscode.workspace.getConfiguration('readMeMaybe');
       await sendFromWebviewSafe({ type: 'setConfig', key: 'theme', value: 'sepia' });
