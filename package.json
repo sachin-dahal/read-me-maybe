@@ -216,8 +216,8 @@
         },
         "readMeMaybe.startInEditMode": {
           "type": "boolean",
-          "default": false,
-          "description": "Open Markdown files in Edit mode instead of Read mode."
+          "default": true,
+          "description": "Open Markdown files in Edit mode. Turn off to open them in Read mode."
         }
       }
     }

@@ -25,7 +25,7 @@ const DEFAULT_CONFIG: ViewConfig = {
   fontFamily: 'sans',
   fontSize: 16,
   contentWidth: 'normal',
-  startInEditMode: false,
+  startInEditMode: true,
 };
 
 class App implements ToolbarActions, ContentHooks, EditorHost {

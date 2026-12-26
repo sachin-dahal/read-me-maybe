@@ -5,7 +5,7 @@
 <h1 align="center">ReadMeMaybe</h1>
 
 <p align="center">
-  <b>Hey, I just met you, and this is crazy…<br>but here's your Markdown, so read it, maybe? 📞</b>
+  <b>Hello, I just met you, and this is crazy…<br>but here's your Markdown, so read it, maybe? 📞</b>
 </p>
 
 <p align="center">
@@ -33,11 +33,11 @@ ReadMeMaybe opens **every** `.md` file as a clean, readable page, automatically.
 | You want to… | You do… |
 | --- | --- |
 | **Read** | Nothing. It's already rendered. |
-| **Edit** | Press <kbd>⌘E</kbd> / <kbd>Ctrl+E</kbd>, click any block, type. <kbd>Esc</kbd> when done. It edits *right where it sits*. |
+| **Edit** | Click any block and type. <kbd>Esc</kbd> when done. It edits *right where it sits*. <kbd>⌘E</kbd> / <kbd>Ctrl+E</kbd> switches between Edit and Read mode. |
 | **Find** | <kbd>⌘F</kbd> / <kbd>Ctrl+F</kbd>. Matches light up, even inside collapsed `<details>`. |
 | **Copy** | Select and copy. Nothing pops open. Code blocks have their own copy button. |
 | **Change the look** | Click **Aa**: Auto, Light, Dark, Sepia or Ocean, sans or serif, text size and width. |
-| **Get around** | Outline panel, heading anchors, and links that open other docs (even `other.md#some-heading`). |
+| **Get around** | Outline panel, heading anchors, and links that open other docs (even `other.md#some-heading`). In Edit mode, <kbd>⌘</kbd>-click / <kbd>Ctrl</kbd>-click a link to follow it. |
 | **Focus** | Hide the toolbar with **⌃**. It comes back when you want it. |
 | **See the raw text** | Click **Open as plain text** in the toolbar. Same tab, no split. **Open in ReadMeMaybe** brings you back. |
 
@@ -83,7 +83,7 @@ All of these are also in the **Aa** panel.
 | `readMeMaybe.fontFamily` | `sans` | `sans` or `serif` |
 | `readMeMaybe.fontSize` | `16` | Base text size in px (12–26) |
 | `readMeMaybe.contentWidth` | `normal` | `narrow`, `normal`, `wide` or `full` |
-| `readMeMaybe.startInEditMode` | `false` | Open files ready to edit |
+| `readMeMaybe.startInEditMode` | `true` | Open files ready to edit. Turn off to start in Read mode |
 
 ## FAQ
 

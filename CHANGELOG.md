@@ -2,6 +2,7 @@
 
 ## 0.1.1
 
+- Changed: Markdown files now open in Edit mode, so you can click any block and type. Links open with ⌘-click / Ctrl-click there. Prefer the old way? Turn off `readMeMaybe.startInEditMode`.
 - Fixed: opening a changed Markdown file from Source Control in Antigravity (and older VS Code versions) showed two rendered pages with no sign of what changed. It now opens as a normal text diff. The same goes for diffs from GitLens, Git Graph, pull request reviews and AI agents.
 
 ## 0.1.0

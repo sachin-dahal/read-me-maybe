@@ -3,7 +3,7 @@
 //
 //   npm run dev                      -> http://localhost:5179
 //   ?file=examples/another-file.md   -> pick a document
-//   ?theme=sepia&mode=edit           -> start with a theme / mode
+//   ?theme=sepia&mode=read           -> start with a theme / mode (default: edit)
 //   ?scheme=light                    -> simulate a light VS Code theme for "auto"
 //
 // The fake host acts out VS Code-only actions the closest way a browser can:
@@ -59,7 +59,7 @@ function page(file, text, query) {
     fontFamily: query.get('font') ?? 'sans',
     fontSize: Number(query.get('size') ?? 16),
     contentWidth: query.get('width') ?? 'normal',
-    startInEditMode: query.get('mode') === 'edit',
+    startInEditMode: query.get('mode') !== 'read',
   };
   const dir = file.split('/').slice(0, -1).join('/');
   const fragment = query.get('fragment');

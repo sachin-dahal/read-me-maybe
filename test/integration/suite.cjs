@@ -56,6 +56,10 @@ async function run() {
       await waitFor(async () => (await state()).some((s) => s.uri === sink.toString() && s.ready), 'webview ready');
     });
 
+    await check('files start in Edit mode unless the user opts out', async () => {
+      assert.equal(vscode.workspace.getConfiguration('readMeMaybe').get('startInEditMode'), true);
+    });
+
     await check('edits from the webview land in the document', async () => {
       await vscode.commands.executeCommand('vscode.open', scratch);
       await waitFor(async () => (await state()).some((s) => s.uri === scratch.toString() && s.active), 'scratch active');
