@@ -94,6 +94,20 @@ describe('plugins', () => {
     expect(headings.map((h) => h.level)).toEqual([1, 2, 2, 3]);
   });
 
+  it('slugs emoji shortcodes by name', () => {
+    const { headings } = renderMarkdown(md, '## :rocket: Launch\n');
+    expect(headings[0]).toMatchObject({ id: 'rocket-launch', text: '🚀 Launch' });
+  });
+
+  it('strips class, style and data attributes from HTML in the document', () => {
+    const html = (source: string) => renderMarkdown(md, source).blocks[0].html;
+    expect(html('<div style="position:fixed" class="rmm-search" align="center" data-line="6">x</div>\n')).toMatch(/^<div\s+align="center"\s*>x<\/div>/);
+    expect(html('a <input CLASS=rmm-task data-line=6 type=checkbox> b\n')).not.toMatch(/rmm-|data-/i);
+    expect(html('<div a"b title=">" class="rmm-x">y</div>\n')).not.toContain('rmm-');
+    expect(html('<div id="a"/class="rmm-x"\nstyle=\'top:0\'>y</div>\n')).not.toMatch(/rmm-|style/);
+    expect(html('<b>class="kept"</b>\n')).toContain('class=&quot;kept&quot;');
+  });
+
   it('highlights code and labels the language', () => {
     const { blocks } = renderMarkdown(md, '```js\nconst a = 1;\n```\n');
     expect(blocks[0].html).toContain('hljs-keyword');

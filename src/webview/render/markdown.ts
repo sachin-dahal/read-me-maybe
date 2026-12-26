@@ -3,7 +3,7 @@ import { full as emojiPlugin } from 'markdown-it-emoji';
 import footnotePlugin from 'markdown-it-footnote';
 import frontMatterPlugin from 'markdown-it-front-matter';
 import { highlightCode, languageLabel } from './highlight';
-import { alertsPlugin, createEnv, headingsPlugin, taskListPlugin, type HeadingInfo, type RenderEnv } from './plugins';
+import { alertsPlugin, createEnv, headingsPlugin, taskListPlugin, userHtmlPlugin, type HeadingInfo, type RenderEnv } from './plugins';
 import { escapeHtml, hashString } from './util';
 
 export type BlockKind =
@@ -45,6 +45,7 @@ export function createMarkdown(): MarkdownIt {
   md.use(headingsPlugin);
   md.use(taskListPlugin);
   md.use(alertsPlugin);
+  md.use(userHtmlPlugin);
 
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx];

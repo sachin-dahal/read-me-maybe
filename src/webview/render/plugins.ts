@@ -21,10 +21,10 @@ export function createEnv(): RenderEnv {
   return { headings: [], slugger: new Slugger(), taskLines: [] };
 }
 
-function inlineText(token: Token): string {
+function inlineText(token: Token, emojiAsShortcode = false): string {
   return (token.children ?? [])
     .filter((child) => child.type === 'text' || child.type === 'code_inline' || child.type === 'emoji')
-    .map((child) => child.content)
+    .map((child) => (emojiAsShortcode && child.type === 'emoji' ? child.markup : child.content))
     .join('');
 }
 
@@ -40,7 +40,8 @@ export function headingsPlugin(md: MarkdownIt): void {
       }
       const inline = tokens[i + 1];
       const text = inline ? inlineText(inline) : '';
-      const id = env.slugger.slug(text);
+      // GitHub slugs ":rocket: Launch" as "rocket-launch".
+      const id = env.slugger.slug(inline ? inlineText(inline, true) : '');
       token.attrSet('id', id);
       env.headings.push({ level: Number(token.tag.slice(1)), text, id, line: token.map?.[0] ?? -1 });
     }
@@ -54,6 +55,29 @@ export function headingsPlugin(md: MarkdownIt): void {
       : '';
     return `${anchor}</${tokens[idx].tag}>\n`;
   };
+}
+
+/** Marks HTML tokens written by these plugins, as opposed to HTML from the document. */
+const GENERATED = { generated: true };
+
+const HTML_TAG = /<[a-zA-Z][^\s/>]*(?:[\s/]+|[^\s/>=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?|=)*>?/g;
+const HTML_ATTR = /([\s/]+)([^\s/>=]+)((?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)/g;
+
+/**
+ * Like GitHub, drop class, style and data-* from HTML in the document. Otherwise
+ * it could borrow our own classes to cover the toolbar or pose as a checkbox.
+ */
+export function neutralizeHtml(html: string): string {
+  return html.replace(HTML_TAG, (tag) =>
+    tag.replace(HTML_ATTR, (attr, _space: string, name: string) => (/^(?:class|style|data-.*)$/i.test(name) ? ' ' : attr)),
+  );
+}
+
+export function userHtmlPlugin(md: MarkdownIt): void {
+  const render = (tokens: Token[], idx: number) =>
+    tokens[idx].meta?.generated ? tokens[idx].content : neutralizeHtml(tokens[idx].content);
+  md.renderer.rules.html_block = render;
+  md.renderer.rules.html_inline = render;
 }
 
 const TASK_RE = /^\[([ xX])\][ \t]/;
@@ -82,6 +106,7 @@ export function taskListPlugin(md: MarkdownIt): void {
       first.content = first.content.replace(TASK_RE, '');
       const checkbox = new state.Token('html_inline', '', 0);
       checkbox.content = `<input type="checkbox" class="rmm-task" data-line="${line}"${checked ? ' checked' : ''} aria-label="Toggle task">`;
+      checkbox.meta = GENERATED;
       inline.children!.unshift(checkbox);
 
       const item = tokens[i - 2];
@@ -167,6 +192,7 @@ export function alertsPlugin(md: MarkdownIt): void {
       }
       const title = new state.Token('html_block', '', 0);
       title.content = `<p class="rmm-alert-title"><i class="codicon codicon-${meta.icon}"></i>${meta.title}</p>\n`;
+      title.meta = GENERATED;
       title.level = open.level + 1;
       tokens.splice(i + 1, 0, title);
     }

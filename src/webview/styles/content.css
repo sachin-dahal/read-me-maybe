@@ -163,19 +163,22 @@
 .rmm-content img,
 .rmm-content video {
   max-width: 100%;
-  height: auto;
-  border-radius: 8px;
-}
-
-.rmm-content p img:only-child {
-  display: block;
-  margin: 0.2em auto;
-}
-
-/* Badge rows (several images in one paragraph) stay inline. */
-.rmm-content p img:not(:only-child) {
   border-radius: 3px;
   vertical-align: middle;
+  object-fit: contain;
+}
+
+/* height="40" on its own sizes the image; with a width it only hints at the ratio. */
+.rmm-content :is(img, video):not([height]),
+.rmm-content :is(img, video)[width] {
+  height: auto;
+}
+
+/* A paragraph with nothing but one image shows it as a figure. */
+.rmm-content .rmm-figure img {
+  display: block;
+  margin: 0.2em auto;
+  border-radius: 8px;
 }
 
 .rmm-content img:not(a img) {
@@ -343,6 +346,14 @@ body[data-scheme='dark'] .rmm-task:checked {
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--rmm-border);
+}
+
+.rmm-content :is(th, td)[align='center'] {
+  text-align: center;
+}
+
+.rmm-content :is(th, td)[align='right'] {
+  text-align: right;
 }
 
 .rmm-content th + th,
