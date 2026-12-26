@@ -2,7 +2,8 @@
 // profile. Uses a locally installed VS Code when available, otherwise downloads one.
 //   npm run test:integration
 import { runTests } from '@vscode/test-electron';
-import { existsSync, mkdtempSync, cpSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, cpSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -10,6 +11,13 @@ const root = resolve(new URL('../..', import.meta.url).pathname);
 const sandbox = mkdtempSync(join(tmpdir(), 'readmemaybe-it-'));
 const workspace = join(sandbox, 'workspace');
 cpSync(join(root, 'examples'), workspace, { recursive: true });
+
+// A real repository, so the suite can open changes the way Source Control does.
+writeFileSync(join(workspace, 'tracked.md'), '# Tracked\n\nBefore.\n');
+const git = (...args) => execFileSync('git', args, { cwd: workspace, stdio: 'ignore' });
+git('init');
+git('add', '.');
+git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-m', 'Initial');
 
 const localCode = [
   process.env.VSCODE_EXECUTABLE,

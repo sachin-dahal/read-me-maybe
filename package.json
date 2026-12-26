@@ -160,6 +160,11 @@
         "when": "activeCustomEditorId == 'readMeMaybe.editor' && !inputFocus && !sideBarFocus && !panelFocus && !auxiliaryBarFocus"
       }
     ],
+    "configurationDefaults": {
+      "workbench.editorAssociations": {
+        "{git,gitfs,gitlens,gitlens-virtual,git-graph,scm-artifact,vscode-local-history,clipboardCompare*,conflictResolution,showModifications,chat-editing-text-model,chat-editing-snapshot-text-model,copilot-pr,review,pr,githubpr,githubcommit,gitpr,_claude_vscode_fs_left,_claude_vscode_fs_right,_claude_vscode_fs_readonly,cline-diff,codex}:{*,/**/*}.{md,markdown}": "default"
+      }
+    },
     "configuration": {
       "title": "ReadMeMaybe",
       "properties": {

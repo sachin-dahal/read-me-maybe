@@ -22,6 +22,10 @@ const isOurs = (input, uri) =>
 const state = () => vscode.commands.executeCommand('readMeMaybe._test', 'state');
 const sendFromWebview = (message) => vscode.commands.executeCommand('readMeMaybe._test', 'message', message);
 
+/** Resolves once the active tab is VS Code's own text diff; a diff of two custom editors never matches. */
+const waitForDiff = () =>
+  waitFor(() => activeTabInput() instanceof vscode.TabInputTextDiff && activeTabInput(), 'a text diff', 5000);
+
 const results = [];
 async function check(name, fn) {
   try {
@@ -37,6 +41,7 @@ async function run() {
   const folder = vscode.workspace.workspaceFolders[0].uri;
   const sink = vscode.Uri.joinPath(folder, 'kitchen-sink.md');
   const scratch = vscode.Uri.joinPath(folder, 'scratch.md');
+  const tracked = vscode.Uri.joinPath(folder, 'tracked.md'); // committed by run.mjs
   const crlf = vscode.Uri.joinPath(folder, 'crlf.md');
   await vscode.workspace.fs.writeFile(scratch, Buffer.from('# Scratch\n\nFirst paragraph.\n\n- [ ] task\n'));
   await vscode.workspace.fs.writeFile(crlf, Buffer.from('# Windows\r\n\r\nLine one\r\n'));
@@ -133,6 +138,52 @@ async function run() {
       await vscode.commands.executeCommand('readMeMaybe.toggleAutoOpen');
       const restored = vscode.workspace.getConfiguration('workbench').get('editorAssociations');
       assert.equal(restored['*.md'], undefined);
+    });
+
+    await check('Source Control changes open as a text diff', async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      const git = await vscode.extensions.getExtension('vscode.git').activate();
+      const repo = await waitFor(() => git.getAPI(1).getRepository(tracked), 'git repository');
+      await vscode.workspace.fs.writeFile(tracked, Buffer.from('# Tracked\n\nAfter.\n'));
+      await repo.status();
+      await waitFor(() => repo.state.workingTreeChanges.some((c) => c.uri.path === tracked.path), 'a changed file');
+      await vscode.commands.executeCommand('git.openChange', tracked);
+      const input = await waitForDiff();
+      assert.equal(input.original.scheme, 'git');
+      assert.equal(input.modified.toString(), tracked.toString());
+    });
+
+    await check('staged changes open as a text diff', async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      const git = vscode.extensions.getExtension('vscode.git').exports.getAPI(1);
+      const side = (ref) => git.toGitUri(tracked, ref);
+      await vscode.commands.executeCommand('vscode.diff', side('HEAD'), side(''), 'staged');
+      await waitForDiff();
+    });
+
+    await check('a changed file still opens rendered from the Explorer', async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.commands.executeCommand('vscode.open', tracked);
+      await waitFor(() => isOurs(activeTabInput(), tracked), 'custom editor tab');
+    });
+
+    await check('diffs from other extensions open as a text diff', async () => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      // AI agents and review tools put the "before" side behind a scheme of their own, some without a leading slash.
+      for (const before of ['_claude_vscode_fs_left:/docs/tracked.md', 'cline-diff:tracked.md', 'review:/tracked.markdown', 'clipboardCompare0:/tracked.md']) {
+        const uri = vscode.Uri.parse(before);
+        const provider = vscode.workspace.registerTextDocumentContentProvider(uri.scheme, {
+          provideTextDocumentContent: () => '# Before\n',
+        });
+        try {
+          await vscode.commands.executeCommand('vscode.diff', uri, tracked, before);
+          const input = await waitForDiff();
+          assert.equal(input.original.scheme, uri.scheme);
+          await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+        } finally {
+          provider.dispose();
+        }
+      }
     });
 
     await check('settings changes are accepted and validated', async () => {

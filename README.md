@@ -91,7 +91,7 @@ All of these are also in the **Aa** panel.
 For one file, click **Open as plain text** in the toolbar. For all Markdown files, run **ReadMeMaybe: Toggle Auto-Open for Markdown Files**, and run it again whenever you want ReadMeMaybe back.
 
 **What about git diffs?**
-They stay normal side-by-side text diffs.
+They stay normal text diffs, so you can see exactly what changed. Click a changed file in Source Control for the diff, or in the Explorer for the rendered page.
 
 **Does it work in Antigravity?**
 Yes. It's tested in VS Code 1.146 and Antigravity IDE 1.107, and installs from Open VSX.
