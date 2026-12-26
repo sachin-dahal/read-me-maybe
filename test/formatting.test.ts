@@ -78,6 +78,31 @@ describe('line formatting', () => {
   });
 });
 
+describe('Tab', () => {
+  const tab = (value: string, outdent = false, raw = false) => {
+    const state = { value, start: value.length, end: value.length };
+    return apply(state, indentLines(state, outdent, raw)).value;
+  };
+
+  it('nests under numbered items and restarts the numbers', () => {
+    expect(tab('1. one\n2. child')).toBe('1. one\n   1. child');
+    expect(tab('10. one\n11. child')).toBe('10. one\n    1. child');
+    expect(tab('1. one\n   1. a\n2. b')).toBe('1. one\n   1. a\n   2. b');
+    expect(tab('- [ ] one\n- [ ] child')).toBe('- [ ] one\n  - [ ] child');
+  });
+
+  it('undoes itself with Shift+Tab', () => {
+    expect(tab('1. one\n   1. child', true)).toBe('1. one\n2. child');
+  });
+
+  it('leaves prose and first items alone, but indents code', () => {
+    expect(tab('plain')).toBe('plain');
+    expect(tab('- first')).toBe('- first');
+    expect(tab('```\ncode')).toBe('```\n  code');
+    expect(tab('| a |', false, true)).toBe('  | a |');
+  });
+});
+
 describe('list continuation', () => {
   it('continues bullets, numbers and tasks', () => {
     const at = (value: string) => ({ value, start: value.length, end: value.length });

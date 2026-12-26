@@ -155,26 +155,78 @@ export function toggleCodeBlock({ value, start, end }: TextState): TextChange {
   return { from, to, insert, selStart: from + 4, selEnd: from + 4 + body.length };
 }
 
-export function indentLines({ value, start, end }: TextState, outdent: boolean): TextChange {
+const ITEM = /^(\s*)([-*+]|(\d+)([.)]))(\s+)/;
+
+function indentOf(line: string): number {
+  return /^\s*/.exec(line)?.[0].length ?? 0;
+}
+
+/** Number for an ordered item placed at `indent`, following the siblings already above it. */
+function nextNumber(above: string[], indent: number): number {
+  for (let i = above.length - 1; i >= 0; i--) {
+    const item = ITEM.exec(above[i]);
+    if (item && item[1].length === indent && item[3]) {
+      return Number(item[3]) + 1;
+    }
+    if (above[i].trim() !== '' && indentOf(above[i]) < indent) {
+      break;
+    }
+  }
+  return 1;
+}
+
+/**
+ * Tab / Shift+Tab. List items nest under the item above them, however wide its
+ * marker is. In prose Tab does nothing, since leading spaces would turn a
+ * paragraph into a code block; `raw` blocks (code, tables, ...) indent freely.
+ */
+export function indentLines({ value, start, end }: TextState, outdent: boolean, raw = false): TextChange {
   const [from, to] = lineBounds(value, start, end);
   const lines = value.slice(from, to).split('\n');
-  let firstDelta = 0;
-  const next = lines.map((line, i) => {
-    if (outdent) {
-      const removed = /^( {1,2}|\t)/.exec(line)?.[0].length ?? 0;
-      if (i === 0) {
-        firstDelta = -removed;
+  const above = value.slice(0, from).split('\n').slice(0, -1);
+  const item = raw ? null : ITEM.exec(lines[0]);
+  let shift = outdent ? -2 : 2;
+  let next: string[] | undefined;
+
+  if (item) {
+    const indent = item[1].length;
+    let parent: RegExpExecArray | null = null;
+    for (let i = above.length - 1; i >= 0 && !parent; i--) {
+      const candidate = ITEM.exec(above[i]);
+      if (candidate && (outdent ? candidate[1].length < indent : candidate[1].length <= indent)) {
+        parent = candidate;
       }
-      return line.slice(removed);
     }
-    if (i === 0) {
-      firstDelta = 2;
+    if (parent) {
+      shift = (outdent ? parent[1].length : parent[0].length) - indent;
+    } else if (!outdent) {
+      shift = 0; // Nothing above to nest under.
     }
-    return `  ${line}`;
+    if (item[3] && shift !== 0) {
+      let number = nextNumber(above, Math.max(0, indent + shift));
+      next = lines.map((line) => {
+        const own = ITEM.exec(line);
+        return own?.[3] && own[1].length === indent ? line.replace(/\d+/, String(number++)) : line;
+      });
+    }
+  } else if (!raw && !outdent) {
+    const inFence = above.filter((line) => /^\s*(```|~~~)/.test(line)).length % 2 === 1;
+    if (!inFence && !above.some((line) => ITEM.test(line))) {
+      shift = 0;
+    }
+  }
+
+  const shifted = (next ?? lines).map((line) => {
+    if (shift >= 0) {
+      return line.trim() === '' && lines.length > 1 ? line : ' '.repeat(shift) + line;
+    }
+    const removed = line.startsWith('\t') ? 1 : Math.min(-shift, /^ */.exec(line)![0].length);
+    return line.slice(removed);
   });
-  const insert = next.join('\n');
+  const insert = shifted.join('\n');
   if (start === end) {
-    const caret = Math.max(from, start + firstDelta);
+    // Keep the caret where it was relative to the end of its line.
+    const caret = Math.max(from, start + insert.length - (to - from));
     return { from, to, insert, selStart: caret, selEnd: caret };
   }
   return { from, to, insert, selStart: from, selEnd: from + insert.length };
