@@ -75,7 +75,7 @@ ReadMeMaybe opens **every** `.md` file as a clean, readable page, automatically.
 
 ## Settings
 
-All of these are also in the **Aa** panel.
+Theme, font, size and width are also in the **Aa** panel.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -89,6 +89,9 @@ All of these are also in the **Aa** panel.
 
 **Can I get the plain text editor back?**
 For one file, click **Open as plain text** in the toolbar. For all Markdown files, run **ReadMeMaybe: Toggle Auto-Open for Markdown Files**, and run it again whenever you want ReadMeMaybe back.
+
+**Why does a search result open at the top of the page?**
+VS Code doesn't tell custom editors which line you clicked. Press <kbd>⌘F</kbd> / <kbd>Ctrl+F</kbd> in the page to jump to it, or use **Open as plain text**.
 
 **What about git diffs?**
 They stay normal text diffs, so you can see exactly what changed. Click a changed file in Source Control for the diff, or in the Explorer for the rendered page.
