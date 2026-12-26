@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Fixed: opening a changed Markdown file from Source Control in Antigravity (and older VS Code versions) showed two rendered pages with no sign of what changed. It now opens as a normal text diff. The same goes for diffs from GitLens, Git Graph, pull request reviews and AI agents.
+
 ## 0.1.0
 
 The first date. 💐
