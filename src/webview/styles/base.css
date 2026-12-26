@@ -5,7 +5,8 @@
 }
 
 html {
-  scroll-padding-top: calc(var(--rmm-toolbar-h) + 16px);
+  /* --rmm-toolbar-h (40px) + 16px; the variable lives on body, so it can't be used here. */
+  scroll-padding-top: 56px;
 }
 
 html:has(body.is-toolbar-collapsed) {

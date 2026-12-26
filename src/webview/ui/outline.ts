@@ -9,7 +9,10 @@ export class Outline {
   private open = false;
   private raf = 0;
 
-  constructor(private readonly onToggle: (open: boolean) => void) {
+  constructor(
+    private readonly findAnchor: (id: string) => HTMLElement | null,
+    private readonly onToggle: (open: boolean) => void,
+  ) {
     this.list = h('nav', { class: 'rmm-outline-list', attrs: { 'aria-label': 'Document outline' } });
     this.el = h(
       'aside',
@@ -45,7 +48,7 @@ export class Outline {
         on: {
           click: (e) => {
             e.preventDefault();
-            document.getElementById(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            this.findAnchor(heading.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           },
         },
       });
@@ -78,7 +81,7 @@ export class Outline {
     }
     let active = this.items[0];
     for (const item of this.items) {
-      const target = document.getElementById(item.id);
+      const target = this.findAnchor(item.id);
       if (target && target.getBoundingClientRect().top <= 110) {
         active = item;
       } else if (target) {

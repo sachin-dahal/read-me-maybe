@@ -274,6 +274,19 @@ body.is-toolbar-collapsed .rmm-reveal:hover {
   }
 }
 
+@media (max-width: 330px) {
+  .rmm-toolbar {
+    gap: 0;
+    padding-inline: 4px;
+  }
+  .rmm-toolbar-left {
+    display: none;
+  }
+  .rmm-toolbar .rmm-icon-btn {
+    width: 26px;
+  }
+}
+
 /* ------------------------------------------------------------------ popovers & menus */
 .rmm-popover {
   position: fixed;
@@ -681,7 +694,7 @@ svg.rmm-lightbox-content {
   border-radius: 6px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
   font: 500 11.5px/1.35 var(--rmm-font-ui);
-  white-space: nowrap;
+  white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;

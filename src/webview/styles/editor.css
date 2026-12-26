@@ -133,6 +133,15 @@ body.is-toolbar-collapsed .rmm-editor-bar {
   }
 }
 
+@media (max-width: 460px) {
+  .rmm-editor-bar {
+    flex-wrap: wrap;
+  }
+  .rmm-editor-sep {
+    display: none;
+  }
+}
+
 .rmm-editor-input {
   display: block;
   width: 100%;

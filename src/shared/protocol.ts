@@ -37,7 +37,9 @@ export type HostMessage =
   | { type: 'update'; text: string }
   | { type: 'config'; config: ViewConfig }
   | { type: 'command'; command: HostCommand }
-  | { type: 'editRejected'; text: string };
+  | { type: 'editRejected'; text: string }
+  /** Scroll to a heading, from a link in another document. */
+  | { type: 'reveal'; fragment: string };
 
 /** Replace lines [start, end) whose current content is `oldText` with `newText`. */
 export interface LineEdit {

@@ -1,4 +1,4 @@
-import { collapseBlankLine, lineCount } from '../../shared/lines';
+import { appendEdit, collapseBlankLine, lineCount, mergeText, minimalDiff, type BlockLocation } from '../../shared/lines';
 import type { LineEdit } from '../../shared/protocol';
 import type { BlockKind } from '../render/markdown';
 import { button, h, isMod, MOD } from './dom';
@@ -13,6 +13,9 @@ export interface EditorHost {
 
 const MONO_KINDS: ReadonlySet<BlockKind> = new Set(['code', 'mermaid', 'table', 'html', 'frontmatter']);
 const COMMIT_DELAY = 120;
+/** How long after opening a double-click may still be in progress. */
+const OPENING_CLICK_MS = 600;
+const REMEMBERED_TEXTS = 8;
 
 /**
  * Edits one block in place: the rendered block is swapped for its raw Markdown.
@@ -25,6 +28,9 @@ export class BlockEditor {
   private committed: string;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private disposed = false;
+  private readonly openedAt = performance.now();
+  /** Texts sent to the document earlier, newest first: outside changes may still contain one. */
+  private sent: string[] = [];
 
   constructor(
     private readonly host: EditorHost,
@@ -32,8 +38,10 @@ export class BlockEditor {
     public start: number,
     public end: number,
     text: string,
-    kind: BlockKind,
+    private readonly kind: BlockKind,
     caret?: number,
+    /** A new block at the end; nothing is written until something is typed. */
+    private appending = false,
   ) {
     this.committed = text;
     this.textarea = h('textarea', {
@@ -60,6 +68,16 @@ export class BlockEditor {
     this.ensureVisible();
   }
 
+  /** True while a new block has not been written to the document yet. */
+  get isAppending(): boolean {
+    return this.appending;
+  }
+
+  /** What this block may look like in the document right now, newest first. */
+  get knownTexts(): string[] {
+    return [this.committed, ...this.sent];
+  }
+
   get isDisposed(): boolean {
     return this.disposed;
   }
@@ -74,7 +92,15 @@ export class BlockEditor {
     if (value === this.committed) {
       return;
     }
-    this.host.sendEdit({ start: this.start, end: this.end, oldText: this.committed, newText: value });
+    if (this.appending) {
+      const { edit, line } = appendEdit(this.host.currentSource(), value);
+      this.appending = false;
+      this.start = line;
+      this.host.sendEdit(edit);
+    } else {
+      this.host.sendEdit({ start: this.start, end: this.end, oldText: this.committed, newText: value });
+    }
+    this.sent = [this.committed, ...this.sent].slice(0, REMEMBERED_TEXTS);
     this.committed = value;
     this.end = this.start + lineCount(value);
   }
@@ -85,7 +111,7 @@ export class BlockEditor {
       return;
     }
     this.commit();
-    if (this.committed.trim() === '') {
+    if (!this.appending && this.committed.trim() === '') {
       if (this.end > this.start) {
         this.host.sendEdit({ start: this.start, end: this.end, oldText: this.committed, newText: '' });
         this.committed = '';
@@ -113,14 +139,38 @@ export class BlockEditor {
     }
   }
 
-  get caret(): number {
-    return this.textarea.selectionStart;
+  /**
+   * The document changed elsewhere and this block now lives at `location`.
+   * Text that was typed but not sent yet is kept.
+   */
+  relocate(location: BlockLocation): void {
+    const ta = this.textarea;
+    const mine = ta.value;
+    // An older text of ours means our latest edit just hasn't arrived there yet.
+    const inFlight = location.text !== this.committed && this.sent.includes(location.text);
+    const merged = inFlight ? mine : mergeText(this.committed, mine, location.text);
+    this.start = location.start;
+    this.end = location.end;
+    this.committed = location.text;
+    const change = minimalDiff(mine, merged);
+    if (change) {
+      const move = (pos: number) =>
+        pos <= change.start ? pos : pos >= change.end ? pos + merged.length - mine.length : change.start + change.text.length;
+      const [from, to] = [move(ta.selectionStart), move(ta.selectionEnd)];
+      ta.value = merged;
+      ta.setSelectionRange(from, to);
+      this.autosize();
+    }
+    clearTimeout(this.timer);
+    if (merged !== this.committed) {
+      this.timer = setTimeout(() => this.commit(), COMMIT_DELAY);
+    }
   }
 
   private buildBar(): HTMLElement {
     const run = (fn: (state: fmt.TextState) => fmt.TextChange) => () => this.apply(fn(this.state()));
     const group = (...nodes: Node[]) => h('div', { class: 'rmm-editor-group' }, ...nodes);
-    return h(
+    const bar = h(
       'div',
       { class: 'rmm-editor-bar' },
       group(
@@ -149,6 +199,18 @@ export class BlockEditor {
         onClick: () => this.host.requestClose(this),
       }),
     );
+    // The bar opens right under the pointer: a slow double-click must not press its buttons.
+    bar.addEventListener(
+      'click',
+      (e) => {
+        if (e.detail > 1 && performance.now() - this.openedAt < OPENING_CLICK_MS) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true,
+    );
+    return bar;
   }
 
   private state(): fmt.TextState {
@@ -213,7 +275,7 @@ export class BlockEditor {
       return;
     }
     if (e.key === 'Tab' && !mod && !e.altKey) {
-      return handled(() => this.apply(fmt.indentLines(this.state(), e.shiftKey)));
+      return handled(() => this.apply(fmt.indentLines(this.state(), e.shiftKey, MONO_KINDS.has(this.kind))));
     }
     if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey && !e.isComposing) {
       const change = fmt.continueList(this.state());
@@ -239,19 +301,23 @@ export class BlockEditor {
   }
 }
 
-/** Best-effort mapping from a click in rendered text to an offset in the block's source. */
-export function caretFromClick(blockEl: HTMLElement, event: MouseEvent | undefined, source: string): number {
-  if (!event) {
-    return source.length;
-  }
+/** Rendered text of the block up to the clicked point, or undefined if the click has no text position. */
+export function textBeforeClick(blockEl: HTMLElement, event: MouseEvent): string | undefined {
   const range = document.caretRangeFromPoint?.(event.clientX, event.clientY);
   if (!range || !blockEl.contains(range.startContainer)) {
-    return source.length;
+    return undefined;
   }
   const before = document.createRange();
   before.setStart(blockEl, 0);
   before.setEnd(range.startContainer, range.startOffset);
-  const renderedBefore = before.toString().replace(/\s+/g, ' ').trimStart();
+  return before.toString().replace(/\s+/g, ' ').trimStart();
+}
+
+/** Best-effort mapping from a position in rendered text to an offset in the block's source. */
+export function caretFromText(renderedBefore: string | undefined, source: string): number {
+  if (renderedBefore === undefined) {
+    return source.length;
+  }
   if (renderedBefore === '') {
     return 0;
   }

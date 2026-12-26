@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify';
 import type { RenderedBlock } from '../render/markdown';
 import type { MermaidRenderer } from '../render/mermaid';
-import { closestBlock, h, isMod } from './dom';
+import { closestBlock, h, IS_MAC, isMod } from './dom';
 
 export interface ContentHooks {
   isEditMode(): boolean;
@@ -18,6 +18,14 @@ export interface ResourceRoots {
   root?: string;
 }
 
+/** A node to keep in place of the blocks it covers: the block being edited. */
+export interface PinnedBlock {
+  el: HTMLElement;
+  start: number;
+  end: number;
+  atEnd: boolean;
+}
+
 const SANITIZE = {
   FORBID_TAGS: ['style', 'form', 'base', 'meta', 'link'],
   ADD_ATTR: ['loading', 'align'],
@@ -28,6 +36,12 @@ const SANITIZE = {
 DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
   if (data.attrName === 'id' && /^H[1-6]$/.test(node.nodeName) && /^[\p{L}\p{M}\p{N}_-]+$/u.test(data.attrValue)) {
     data.forceKeepAttr = true;
+  }
+  // Table cells are aligned with inline styles; any other style could draw over the page.
+  if (data.attrName === 'style') {
+    const align = /(?:^|;)\s*text-align\s*:\s*(left|center|right)\b/i.exec(data.attrValue)?.[1];
+    data.attrValue = align ? `text-align:${align}` : '';
+    data.keepAttr = align !== undefined;
   }
 });
 
@@ -42,11 +56,15 @@ export class ContentView {
   ) {
     this.el = h('article', { class: 'rmm-content', attrs: { id: 'content' } });
     this.el.addEventListener('click', (e) => this.onClick(e));
+    this.el.addEventListener('pointerover', (e) => this.describeLink(e));
   }
 
-  render(blocks: RenderedBlock[]): void {
+  render(blocks: RenderedBlock[], pinned?: PinnedBlock): void {
     const pool = new Map<string, HTMLElement[]>();
     for (const node of Array.from(this.el.children) as HTMLElement[]) {
+      if (node === pinned?.el) {
+        continue;
+      }
       const key = node.dataset.key ?? '';
       const list = pool.get(key) ?? [];
       list.push(node);
@@ -54,7 +72,26 @@ export class ContentView {
     }
 
     const created: HTMLElement[] = [];
-    const next = blocks.map((block) => {
+    const next: HTMLElement[] = [];
+    let place = pinned;
+    const placePinned = () => {
+      if (place) {
+        place.el.dataset.start = String(place.start);
+        place.el.dataset.end = String(place.end);
+        next.push(place.el);
+        place = undefined;
+      }
+    };
+    for (const block of blocks) {
+      if (pinned && !pinned.atEnd) {
+        if (block.start < 0 || block.start >= pinned.start) {
+          placePinned();
+        }
+        if (block.start >= 0 && block.start < pinned.end && block.end > pinned.start) {
+          placePinned();
+          continue;
+        }
+      }
       let node = pool.get(block.key)?.shift();
       if (!node) {
         node = this.createNode(block);
@@ -62,9 +99,17 @@ export class ContentView {
       }
       node.dataset.start = String(block.start);
       node.dataset.end = String(block.end);
-      return node;
-    });
+      next.push(node);
+    }
+    placePinned();
 
+    // Drop old nodes first, so the ones that stay (and a focused editor) don't have to move.
+    const keep = new Set(next);
+    for (const node of Array.from(this.el.children) as HTMLElement[]) {
+      if (!keep.has(node)) {
+        node.remove();
+      }
+    }
     let ref: ChildNode | null = this.el.firstChild;
     for (const node of next) {
       if (node === ref) {
@@ -72,9 +117,6 @@ export class ContentView {
       } else {
         this.el.insertBefore(node, ref);
       }
-    }
-    for (const leftovers of pool.values()) {
-      leftovers.forEach((node) => node.remove());
     }
 
     created.forEach((node) => this.enhance(node));
@@ -104,13 +146,33 @@ export class ContentView {
         el.setAttribute('src', resolved);
       }
     });
-    node.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((a) => {
-      const href = a.getAttribute('href') ?? '';
-      if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
-        a.title ||= href;
+    node.querySelectorAll<HTMLElement>('p:not([align])').forEach((p) => {
+      if (p.textContent?.trim() === '' && p.querySelectorAll('img').length === 1) {
+        p.classList.add('rmm-figure');
       }
     });
     this.mermaid.enhance(node);
+  }
+
+  /** Link tooltips say where a link goes and, in Edit mode, how to follow it. */
+  private describeLink(e: Event): void {
+    const link = (e.target as Element).closest<HTMLAnchorElement>('a[href]:not(.rmm-anchor)');
+    if (!link) {
+      return;
+    }
+    if (link.title) {
+      link.dataset.title = link.title;
+      link.removeAttribute('title');
+    }
+    const label = link.dataset.title ?? link.getAttribute('href') ?? '';
+    link.dataset.tooltip = this.hooks.isEditMode() ? `${label}\n${IS_MAC ? '⌘' : 'Ctrl'}-click to open` : label;
+  }
+
+  /** Find the target of a #link. Looks in the document only, never in the app around it. */
+  findAnchor(id: string): HTMLElement | null {
+    const find = (value: string) =>
+      this.el.querySelector<HTMLElement>(`[id="${CSS.escape(value)}"], [name="${CSS.escape(value)}"]`);
+    return find(id) ?? find(id.toLowerCase());
   }
 
   private resolveUrl(url: string): string {
@@ -163,7 +225,8 @@ export class ContentView {
 
     const editing = this.hooks.isEditMode();
     const link = target.closest<HTMLAnchorElement>('a[href]');
-    if (link && (!editing || isMod(e))) {
+    // detail is 0 when Enter was pressed on a focused link.
+    if (link && (!editing || isMod(e) || e.detail === 0)) {
       e.preventDefault();
       this.hooks.openLink(link.getAttribute('href') ?? '');
       return;
@@ -172,13 +235,14 @@ export class ContentView {
       e.preventDefault();
     }
 
+    if (!link && target.closest('summary')) {
+      return; // Let <details> expand; clicking its content edits it.
+    }
+
     if (editing) {
       const block = closestBlock(target);
       const selection = window.getSelection();
       if (block && !block.classList.contains('is-editing') && (!selection || selection.isCollapsed)) {
-        if (target.closest('summary')) {
-          e.preventDefault();
-        }
         this.hooks.editBlock(block, e);
       }
       return;

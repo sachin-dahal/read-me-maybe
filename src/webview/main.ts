@@ -1,10 +1,10 @@
-import { applyLineEdit, getLines, prepareAppend } from '../shared/lines';
+import { applyLineEdit, getLines, relocateBlock } from '../shared/lines';
 import type { ConfigKey, HostMessage, InitPayload, LineEdit, ViewConfig } from '../shared/protocol';
 import { loadState, post, saveState } from './host';
 import { createMarkdown, renderMarkdown, type BlockKind, type RenderResult } from './render/markdown';
 import { cssColor, MermaidRenderer } from './render/mermaid';
 import { readingStats } from './render/stats';
-import { BlockEditor, caretFromClick, type EditorHost } from './ui/blockEditor';
+import { BlockEditor, caretFromText, textBeforeClick, type EditorHost } from './ui/blockEditor';
 import { ContentView, type ContentHooks } from './ui/content';
 import { button, closestBlock, h, isMod } from './ui/dom';
 import { toggleTaskLine } from './ui/formatting';
@@ -28,6 +28,9 @@ const DEFAULT_CONFIG: ViewConfig = {
   startInEditMode: true,
 };
 
+/** Wait this long before a click opens the editor, so double-clicking selects a word instead. */
+const DOUBLE_CLICK_MS = 220;
+
 class App implements ToolbarActions, ContentHooks, EditorHost {
   private source = '';
   private config: ViewConfig = DEFAULT_CONFIG;
@@ -36,8 +39,9 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
   private initialized = false;
   private result: RenderResult = { blocks: [], headings: [] };
   private editor: BlockEditor | undefined;
-  /** Element under the pointer when a click closed the editor (see onPointerDown). */
-  private closingClickTarget: EventTarget | null = null;
+  private pendingOpen: ReturnType<typeof setTimeout> | undefined;
+  /** Line count of the source as last rendered; line numbers in the page refer to that version. */
+  private renderedLines = 0;
 
   private readonly md = createMarkdown();
   private readonly mermaid: MermaidRenderer;
@@ -55,7 +59,7 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
     this.toolbar = new Toolbar(this);
     this.content = new ContentView(this, this.mermaid);
     this.search = new Search(this.content.el, (open) => this.toolbar.setSearchActive(open));
-    this.outline = new Outline((open) => {
+    this.outline = new Outline((id) => this.content.findAnchor(id), (open) => {
       this.toolbar.setOutlineActive(open);
       document.body.classList.toggle('has-outline', open);
       saveState({ outlineOpen: open });
@@ -89,8 +93,8 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
     installTooltips();
     window.addEventListener('message', (e: MessageEvent<HostMessage>) => this.onMessage(e.data));
     document.addEventListener('keydown', (e) => this.onKeyDown(e));
-    document.addEventListener('mousedown', (e) => this.onPointerDown(e), true);
-    document.addEventListener('click', (e) => this.onClickCapture(e), true);
+    document.addEventListener('mousedown', () => clearTimeout(this.pendingOpen), true);
+    document.addEventListener('click', (e) => this.onClickOutside(e));
     window.addEventListener('scroll', throttle(() => saveState({ scrollTop: window.scrollY }), 200), { passive: true });
     // VS Code swaps body classes (vscode-dark, vscode-light, ...) when the color theme changes.
     let vscodeClasses = '';
@@ -118,8 +122,12 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
         }
         break;
       case 'editRejected':
-        this.applyExternal(message.text);
-        toast('The file changed elsewhere, so I refreshed it.', 'refresh');
+        if (!this.applyExternal(message.text)) {
+          toast('The file changed elsewhere, so I refreshed it.', 'refresh');
+        }
+        break;
+      case 'reveal':
+        this.scrollToFragment(message.fragment);
         break;
       case 'config':
         this.applyConfig(message.config);
@@ -166,28 +174,50 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
     }
   }
 
-  /** The document changed outside this webview (undo, git, another editor, an agent...). */
-  private applyExternal(text: string): void {
-    const reopen = this.editor ? { start: this.editor.start, caret: this.editor.caret } : undefined;
-    this.editor?.dispose();
-    this.editor = undefined;
+  /**
+   * The document changed outside this webview (undo, git, another editor, an agent...).
+   * An open editor stays with its block and keeps what was typed. Returns whether it did.
+   */
+  private applyExternal(text: string): boolean {
+    const editor = this.editor;
+    const before = this.source;
     this.source = text;
-    this.render();
-    if (reopen && this.mode === 'edit') {
-      const block = Array.from(this.content.el.querySelectorAll<HTMLElement>('.rmm-block')).find(
-        (el) => Number(el.dataset.start) === reopen.start,
-      );
-      if (block) {
-        this.openEditor(block, undefined, reopen.caret);
-      }
+    if (!editor) {
+      this.render();
+      return false;
     }
+    if (!editor.isAppending) {
+      const location = relocateBlock(before, text, editor.start, editor.end, editor.knownTexts);
+      if (!location) {
+        this.editor = undefined;
+        editor.dispose();
+        this.render();
+        toast('The block you were editing was removed elsewhere.', 'info');
+        return true;
+      }
+      editor.relocate(location);
+    }
+    const { textarea } = editor;
+    const focused = document.activeElement === textarea;
+    const { selectionStart, selectionEnd } = textarea;
+    this.render();
+    if (focused && document.activeElement !== textarea) {
+      textarea.focus({ preventScroll: true });
+      textarea.setSelectionRange(selectionStart, selectionEnd);
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------- rendering
 
   private render(): void {
     this.result = renderMarkdown(this.md, this.source);
-    this.content.render(this.result.blocks);
+    const editor = this.editor;
+    this.content.render(
+      this.result.blocks,
+      editor && { el: editor.blockEl, start: editor.start, end: editor.end, atEnd: editor.isAppending },
+    );
+    this.renderedLines = this.source.split('\n').length;
     this.outline.setHeadings(this.result.headings);
     const stats = readingStats(this.source);
     this.toolbar.setStats(stats.words, stats.minutes);
@@ -340,16 +370,25 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
   }
 
   editBlock(blockEl: HTMLElement, event: MouseEvent): void {
-    this.openEditor(blockEl, event);
+    clearTimeout(this.pendingOpen);
+    if (event.detail > 1) {
+      return; // Double-click selects a word, triple-click a paragraph.
+    }
+    const before = textBeforeClick(blockEl, event);
+    this.pendingOpen = setTimeout(() => {
+      if (blockEl.isConnected && this.mode === 'edit' && (window.getSelection()?.isCollapsed ?? true)) {
+        this.openEditor(blockEl, before);
+      }
+    }, event.detail === 0 ? 0 : DOUBLE_CLICK_MS);
   }
 
-  toggleTask(line: number): void {
+  toggleTask(renderedLine: number): void {
+    const line = this.closeEditorAndMap(renderedLine);
     const oldText = getLines(this.source, line, line + 1);
     const newText = toggleTaskLine(oldText);
     if (newText === undefined) {
       return;
     }
-    this.closeEditor();
     this.sendEdit({ start: line, end: line + 1, oldText, newText });
     this.render();
   }
@@ -398,24 +437,40 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
 
   // ---------------------------------------------------------------- editing
 
-  private openEditor(blockEl: HTMLElement, event?: MouseEvent, caret?: number): void {
+  private openEditor(clicked: HTMLElement, textBefore?: string): void {
     if (this.readOnly) {
       return;
     }
-    const start = Number(blockEl.dataset.start);
-    const end = Number(blockEl.dataset.end);
-    if (!(start >= 0) || !(end >= start)) {
+    if (!(Number(clicked.dataset.start) >= 0)) {
       toast('Footnotes are generated. Edit their definitions in the source with “Open as plain text”.', 'info');
       return;
     }
-    this.closeEditor();
-    // closeEditor re-renders; make sure the block we were asked to edit survived.
-    if (!blockEl.isConnected) {
+    const top = clicked.getBoundingClientRect().top;
+    const start = this.closeEditorAndMap(Number(clicked.dataset.start));
+    const blockEl = Array.from(this.content.el.querySelectorAll<HTMLElement>('.rmm-block')).find(
+      (el) => Number(el.dataset.start) === start,
+    );
+    if (!blockEl) {
       return;
     }
+    // Closing an editor above moves the page; keep the clicked block under the pointer.
+    window.scrollBy({ top: blockEl.getBoundingClientRect().top - top });
+    const end = Number(blockEl.dataset.end);
     const text = getLines(this.source, start, end);
     const kind = (blockEl.dataset.kind ?? 'other') as BlockKind;
-    this.editor = new BlockEditor(this, blockEl, start, end, text, kind, caret ?? caretFromClick(blockEl, event, text));
+    this.editor = new BlockEditor(this, blockEl, start, end, text, kind, caretFromText(textBefore, text));
+  }
+
+  /** Close the editor and translate a line number from the page as it was into the current source. */
+  private closeEditorAndMap(line: number): number {
+    const editor = this.editor;
+    if (!editor) {
+      return line;
+    }
+    const below = line > editor.start;
+    const rendered = this.renderedLines;
+    this.closeEditor();
+    return below ? line + this.renderedLines - rendered : line;
   }
 
   private closeEditor(): void {
@@ -434,49 +489,25 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
     }
     this.setMode('edit', false);
     this.closeEditor();
-    const { source: prepared, line } = prepareAppend(this.source);
-    if (prepared !== this.source) {
-      const lineTotal = this.source.split('\n').length;
-      this.sendEdit({ start: 0, end: lineTotal, oldText: this.source, newText: prepared });
-      this.render();
-    }
-    const blockEl = h('div', { class: 'rmm-block is-new', data: { start: String(line), end: String(line), kind: 'paragraph' } });
+    const blockEl = h('div', { class: 'rmm-block is-new', data: { kind: 'paragraph' } });
     this.content.el.append(blockEl);
     this.empty.hidden = true;
-    this.editor = new BlockEditor(this, blockEl, line, line, '', 'paragraph', 0);
+    this.editor = new BlockEditor(this, blockEl, 0, 0, '', 'paragraph', 0, true);
   }
 
   // ---------------------------------------------------------------- input
 
-  private onPointerDown(e: MouseEvent): void {
-    this.closingClickTarget = null;
-    const editor = this.editor;
+  /** Clicking empty space finishes editing. Clicks on other blocks are handled when their editor opens. */
+  private onClickOutside(e: MouseEvent): void {
     const target = e.target as Element;
     if (
-      !editor ||
-      target === document.documentElement || // scrollbar
-      editor.el.contains(target) ||
-      target.closest('.rmm-toolbar, .rmm-popover, .rmm-search, .rmm-outline, .rmm-reveal, .rmm-toast')
+      this.editor &&
+      target.isConnected &&
+      !closestBlock(target) &&
+      (window.getSelection()?.isCollapsed ?? true) &&
+      !target.closest('.rmm-toolbar, .rmm-popover, .rmm-search, .rmm-outline, .rmm-reveal, .rmm-toast, .rmm-add-block, .rmm-empty')
     ) {
-      return;
-    }
-    // Clicking outside the editor finishes it. Remember the target so the click
-    // that follows doesn't land on a block that moved because of the re-render.
-    this.closingClickTarget = target;
-    this.closeEditor();
-  }
-
-  private onClickCapture(e: MouseEvent): void {
-    const target = this.closingClickTarget;
-    this.closingClickTarget = null;
-    if (target && target instanceof Node && !target.isConnected) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    }
-    if (target && closestBlock(target) !== closestBlock(e.target)) {
-      e.preventDefault();
-      e.stopPropagation();
+      this.closeEditor();
     }
   }
 
@@ -506,6 +537,9 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
       } else if (this.outline.isOpen) {
         handled();
         this.outline.toggle(false);
+      } else if (this.editor) {
+        handled();
+        this.closeEditor();
       }
     }
   }
@@ -517,11 +551,7 @@ class App implements ToolbarActions, ContentHooks, EditorHost {
     } catch {
       // keep raw fragment
     }
-    const target =
-      document.getElementById(id) ??
-      document.getElementById(id.toLowerCase()) ??
-      document.querySelector(`[name="${CSS.escape(id)}"]`);
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    this.content.findAnchor(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }
 
