@@ -2,7 +2,7 @@
   "name": "read-me-maybe",
   "displayName": "ReadMeMaybe",
   "description": "An easy Markdown preview and editor. Opens .md files rendered, edit right in the page, with Mermaid, search and themes. Zero setup.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "sachindahal",
   "license": "MIT",
   "icon": "media/icon.png",

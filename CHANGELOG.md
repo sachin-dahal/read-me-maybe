@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- 📝 A shorter, simpler changelog. Everything else is the same as 0.1.1
+
 ## 0.1.1
 
 - ✏️ Markdown files open ready to edit: click any block and type
